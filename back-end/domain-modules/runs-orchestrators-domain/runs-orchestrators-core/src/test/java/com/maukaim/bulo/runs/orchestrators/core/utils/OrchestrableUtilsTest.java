@@ -115,6 +115,47 @@ class OrchestrableUtilsTest {
     }
 
     @Test
+    void getRunDependency_whenProviderIsFunctional_resolvesOnlyRequestedTechnicalOutputs() {
+        FunctionalStageRun nested = mock(FunctionalStageRun.class);
+        when(commonAncestor.getContextStageId()).thenReturn(contextStageId2);
+        when(commonAncestor.getOutputIds()).thenReturn(Set.of(inputId1, inputId2));
+        when(stageRun2.getAllStageRuns()).thenReturn(Set.of(nested));
+        when(nested.getContextualizedStageId()).thenReturn(subContextStageId1);
+        when(nested.getStageRunId()).thenReturn("nestedRun");
+        when(nested.getAllStageRuns()).thenReturn(Set.of(subStageRun1));
+        when(nested.getOutputProviders()).thenReturn(Set.of(
+                new OutputProvider(subContextStageId1, Set.of(inputId1, inputId2))));
+
+        Set<RunDependency> dependencies = orchestrableUtils.getRunDependencies(
+                contextStageId1, orchestrableRunContext, Set.of(stageRun1, stageRun2));
+
+        Assertions.assertEquals(2, dependencies.size());
+        dependencies.forEach(dependency -> {
+            Assertions.assertEquals(1, dependency.getAncestors().size());
+            Assertions.assertEquals(subStageRunId1, dependency.getAncestors().iterator().next().getStageRunId());
+            Assertions.assertEquals(Set.of(inputId1), dependency.getAncestors().iterator().next().getOutputIds());
+        });
+    }
+
+    @Test
+    void getRunDependency_whenOutputsComeFromTheSameRun_combinesThem() {
+        when(commonAncestor.getContextStageId()).thenReturn(contextStageId2);
+        when(commonAncestor.getOutputIds()).thenReturn(Set.of(inputId1, inputId2));
+        when(stageRun2.getOutputProviders()).thenReturn(Set.of(
+                new OutputProvider(subContextStageId1, Set.of(inputId1)),
+                new OutputProvider(subContextStageId1, Set.of(inputId2))));
+
+        Set<RunDependency> dependencies = orchestrableUtils.getRunDependencies(
+                contextStageId1, orchestrableRunContext, Set.of(stageRun1, stageRun2));
+
+        Assertions.assertEquals(2, dependencies.size());
+        dependencies.forEach(dependency -> {
+            Assertions.assertEquals(1, dependency.getAncestors().size());
+            Assertions.assertEquals(Set.of(inputId1, inputId2), dependency.getAncestors().iterator().next().getOutputIds());
+        });
+    }
+
+    @Test
     void getRunDependency_whenAncestorIsFunctional_andItsRunMapDoesNotContainTheOutputProvider_thenThrow(){
         when(commonAncestor.getContextStageId()).thenReturn(contextStageId2);
         ContextStageId outputProviderContextStageId = mock(ContextStageId.class);

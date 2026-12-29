@@ -41,46 +41,45 @@ public class OrchestrableUtils {
                         stageRun -> stageRun.getContextualizedStageId(),
                         stageRun -> stageRun
                 ));
-        return contextStageAncestors.stream()
-                .map(contextStageAncestor -> {
-                    StageRun<?> actualAncestorRun = alreadyRanFlowStageIdByStageRunIds.get(contextStageAncestor.getContextStageId());
-                    if(actualAncestorRun instanceof TechnicalStageRun){
-                        return List.of(new StageRunAncestor(
-                                actualAncestorRun.getStageRunId(),
-                                contextStageAncestor.getOutputIds())
-                        );
-                    }else if(actualAncestorRun instanceof FunctionalStageRun){
-                        return getAncestors(contextStageAncestor.getOutputIds(), (FunctionalStageRun) actualAncestorRun);
-                    }else{
-                        throw new RuntimeException("StageRun type not supported: " + actualAncestorRun.getClass().getName());
-                    }
-                })
-                .flatMap(Collection::stream)
+        // StageRunAncestor equality only considers the run ID, so combine outputs first.
+        Map<String, Set<String>> outputsByRun = new HashMap<>();
+        for (ContextStageAncestor ancestor : contextStageAncestors) {
+            StageRun<?> run = alreadyRanFlowStageIdByStageRunIds.get(ancestor.getContextStageId());
+            collectOutputs(run, ancestor.getOutputIds(), outputsByRun);
+        }
+        return outputsByRun.entrySet().stream()
+                .map(entry -> new StageRunAncestor(entry.getKey(), entry.getValue()))
                 .collect(Collectors.toSet());
     }
 
-    private static List<StageRunAncestor> getAncestors(Set<String> functionalStageExpectedOutputs, FunctionalStageRun functionalStageRun) {
+    private static void collectOutputs(StageRun<?> run, Set<String> expectedOutputs,
+                                       Map<String, Set<String>> outputsByRun) {
+        if (run instanceof TechnicalStageRun) {
+            outputsByRun.computeIfAbsent(run.getStageRunId(), id -> new HashSet<>()).addAll(expectedOutputs);
+            return;
+        }
+        if (!(run instanceof FunctionalStageRun)) {
+            throw new RuntimeException("StageRun type not supported: " + run.getClass().getName());
+        }
 
+        FunctionalStageRun functionalStageRun = (FunctionalStageRun) run;
         Map<ContextStageId, StageRun<?>> runMap = functionalStageRun.getAllStageRuns().stream()
                 .collect(toMap(
                         StageRun::getContextualizedStageId,
                         stageRun -> stageRun
                 ));
 
-        List<StageRunAncestor> stageRunAncestors = new ArrayList<>();
         for (OutputProvider outputProvider : functionalStageRun.getOutputProviders()) {
             StageRun<?> stageRun = runMap.get(outputProvider.getContextStageId());
             if(stageRun == null){
                 throw new RuntimeException("No Run available for contextStageId " + outputProvider.getContextStageId());
             }
             Set<String> providedOutputs = outputProvider.getOutputIds().stream()
-                    .filter(functionalStageExpectedOutputs::contains)
+                    .filter(expectedOutputs::contains)
                     .collect(Collectors.toSet());
-            if(!providedOutputs.isEmpty()){
-                stageRunAncestors.add(new StageRunAncestor(stageRun.getStageRunId(), providedOutputs));
+            if (!providedOutputs.isEmpty()) {
+                collectOutputs(stageRun, providedOutputs, outputsByRun);
             }
         }
-
-        return stageRunAncestors;
     }
 }
